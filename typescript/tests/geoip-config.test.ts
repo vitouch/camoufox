@@ -176,6 +176,85 @@ it("needs an update when the database is missing", async () => {
 	expect(await g.needsUpdate()).toBe(true);
 });
 
+const IP = "203.0.113.7";
+
+/** A database built 9 days ago and last checked 2 days ago, placing every address in Prague. */
+function staleDatabase(geolocation: typeof g) {
+	const mmdb = geolocation.getMmdbPath("ipv4");
+	fs.mkdirSync(path.dirname(mmdb), { recursive: true });
+	fs.writeFileSync(mmdb, "");
+	const stamp = new Date(Date.now() - 2 * DAY_MS);
+	fs.utimesSync(mmdb, stamp, stamp);
+	geolocation.geoipDeps.openDatabase = async () => ({
+		get: () => ({
+			country: { iso_code: "CZ" },
+			location: {
+				longitude: 14.42,
+				latitude: 50.09,
+				time_zone: "Europe/Prague",
+			},
+		}),
+		metadata: { buildEpoch: new Date(Date.now() - 9 * DAY_MS) },
+	});
+}
+
+it("keeps the database when a refresh fails, and waits a day to retry", async () => {
+	staleDatabase(g);
+	let tried = 0;
+	g.geoipDeps.downloadMmdb = async () => {
+		tried++;
+		throw new Error("source unreachable");
+	};
+	const { result, error, warnings } = await w.recordWarnings(() =>
+		g.getGeolocation(IP),
+	);
+	expect(error).toBeUndefined();
+	expect(result?.timezone).toBe("Europe/Prague");
+	expect(warnings.map((x) => x.message).join("\n")).toContain(
+		"source unreachable",
+	);
+	expect((await g.getGeolocation(IP)).timezone).toBe("Europe/Prague");
+	expect(tried).toBe(1);
+});
+
+it("does not download into a cache it cannot write", async () => {
+	vi.doMock("node:fs", async (importOriginal) => {
+		const real = await importOriginal<typeof import("node:fs")>();
+		const utimesSync = () => {
+			throw Object.assign(new Error("EACCES: permission denied, utime"), {
+				code: "EACCES",
+			});
+		};
+		return { ...real, default: { ...real, utimesSync }, utimesSync };
+	});
+	vi.resetModules();
+	try {
+		const readOnly = await import("../src/geolocation.js");
+		const recorder = await import("../src/warnings.js");
+		staleDatabase(readOnly);
+		readOnly.geoipDeps.downloadMmdb = async () => {
+			throw new Error("downloaded into a read-only cache");
+		};
+		const { result, error, warnings } = await recorder.recordWarnings(() =>
+			readOnly.getGeolocation(IP),
+		);
+		expect(error).toBeUndefined();
+		expect(result?.timezone).toBe("Europe/Prague");
+		expect(warnings.map((x) => x.message).join("\n")).toMatch(
+			/permission denied/i,
+		);
+	} finally {
+		vi.doUnmock("node:fs");
+	}
+});
+
+it("fails when there is no database and the download fails", async () => {
+	g.geoipDeps.downloadMmdb = async () => {
+		throw new Error("source unreachable");
+	};
+	await expect(g.getGeolocation(IP)).rejects.toThrow("source unreachable");
+});
+
 it("opens a database with the installed maxmind", async () => {
 	// Every other test fakes openDatabase, so this is the one that constructs
 	// maxmind's Reader as imported. The database is empty: the data section

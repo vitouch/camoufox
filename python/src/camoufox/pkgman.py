@@ -86,6 +86,11 @@ LAUNCH_FILE = {
 
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
 
+# requests applies this to connecting and to each wait for data, not to the
+# whole transfer: a large download is not cut short, a server that stops
+# sending is.
+DOWNLOAD_TIMEOUT_S = 600
+
 console = Console()
 
 
@@ -1040,7 +1045,7 @@ def webdl(
         buffer = BytesIO()
     if offset:
         headers["Range"] = f"bytes={offset}-"
-    response = requests.get(url, stream=True, headers=headers)
+    response = requests.get(url, stream=True, headers=headers, timeout=DOWNLOAD_TIMEOUT_S)
     response.raise_for_status()
     if offset and response.status_code != 206:
         # The server sent the whole file, not the rest of it.

@@ -122,6 +122,10 @@ geoip_frozen: >-
     stopped publishing and locations may be out of date. Please report this at
     https://github.com/daijro/camoufox/issues.
 
+geoip_refresh_failed: >-
+    Could not refresh the "{name}" GeoIP database, so the copy already downloaded stays
+    in use: {error}
+
 audio_seed_removed: >-
     `audio:seed` has been removed and is ignored. Audio is now rendered exactly as
     stock Firefox renders it: stock gives one value per CPU architecture, so noise
