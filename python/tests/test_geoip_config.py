@@ -4,13 +4,16 @@ import os
 import time
 import warnings
 
+import maxminddb
 import pytest
+import requests
 from yaml import safe_dump
 
 from camoufox import geolocation
 
 DEFAULT = "GeoIP AIO by daijro"
 DEPRECATED = "MaxMind GeoLite2"
+IP = "203.0.113.7"
 
 
 @pytest.fixture(autouse=True)
@@ -139,6 +142,65 @@ def test_needs_update_reads_the_build_date(cache, monkeypatch, checked, built, s
 
 def test_missing_database_needs_update():
     assert geolocation.needs_update() is True
+
+
+class _Reader:
+    """A database that places every address in Prague."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return None
+
+    def get(self, ip):
+        return {
+            "country": {"iso_code": "CZ"},
+            "location": {"longitude": 14.42, "latitude": 50.09, "time_zone": "Europe/Prague"},
+        }
+
+
+@pytest.fixture
+def stale(cache, monkeypatch):
+    """A database built 9 days ago and last checked 2 days ago."""
+    _database(cache, checked_days_ago=2)
+    monkeypatch.setattr(geolocation, "_build_age_days", lambda path: 9)
+    monkeypatch.setattr(maxminddb, "open_database", lambda path: _Reader())
+
+
+def _unreachable(url, **kw):
+    raise requests.ConnectionError("source unreachable")
+
+
+def test_a_failed_refresh_keeps_the_database_and_waits_a_day(stale, monkeypatch):
+    tried = []
+
+    def unreachable(url, **kw):
+        tried.append(url)
+        _unreachable(url)
+
+    monkeypatch.setattr(geolocation, "webdl", unreachable)
+    with pytest.warns(RuntimeWarning, match="source unreachable"):
+        assert geolocation.get_geolocation(IP).timezone == "Europe/Prague"
+    attempts = len(tried)
+    assert geolocation.get_geolocation(IP).timezone == "Europe/Prague"
+    assert attempts and len(tried) == attempts
+
+
+def test_a_cache_that_cannot_be_written_is_not_downloaded_into(stale, monkeypatch):
+    def read_only(path, *args, **kwargs):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(geolocation.os, "utime", read_only)
+    monkeypatch.setattr(geolocation, "webdl", lambda url, **kw: pytest.fail(f"downloaded {url}"))
+    with pytest.warns(RuntimeWarning, match="Permission denied"):
+        assert geolocation.get_geolocation(IP).timezone == "Europe/Prague"
+
+
+def test_with_no_database_a_failed_download_fails(monkeypatch):
+    monkeypatch.setattr(geolocation, "webdl", _unreachable)
+    with pytest.raises(requests.ConnectionError):
+        geolocation.get_geolocation(IP)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX mode bits stand in for the Windows ACL")

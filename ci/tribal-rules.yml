@@ -947,6 +947,22 @@ rules:
       IPv4-only network. A failed IPv6 lookup counts as no IPv6. Behind a proxy
       the browser reaches sites only through the proxy, so nothing is set.
 
+  - id: failed-geoip-refresh-keeps-the-database
+    title: A GeoIP refresh that fails keeps the database in place, warns, and waits a day
+    check: manual   # python/tests/test_geoip_config.py, typescript/tests/geoip-config.test.ts
+    evidence:
+      - "a launcher whose cache the user could not write: once the database was past UPDATE_DAYS, every launch downloaded the 53 MB archive, failed to write it (PermissionError) and never recorded the check, so the next launch did the same"
+      - "geolocation.py FROZEN_DAYS: a freshly downloaded build up to 30 days old is used, and only an older one warns"
+    rationale: >-
+      The refresh keeps a database current; it is not what makes a location
+      right. A build a few days past UPDATE_DAYS answers as a frozen source's
+      build does, which the launcher already uses for up to FROZEN_DAYS, so
+      failing the launch over it turns a stale database into no browser. With
+      no database there is nothing to keep, and a failed download still fails
+      the launch. The attempt is recorded before it starts, so an unreachable
+      source costs one try a day, as RECHECK_DAYS intends, and a cache the user
+      cannot write costs a warning instead of a download.
+
   # -------------------------------------------------------------------------
   # Branding
   # -------------------------------------------------------------------------

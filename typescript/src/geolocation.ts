@@ -399,6 +399,27 @@ function pyFloat(value: any): number {
 }
 
 /**
+ * Refresh a stale database, keeping the one in place, with a warning, when
+ * that fails. The attempt counts as the day's check before it starts, so an
+ * unreachable source is tried again a day later rather than on every launch,
+ * and a cache this user cannot write is never downloaded into.
+ */
+async function refreshMmdb(config: GeoIPRepo, geoipDb?: string): Promise<void> {
+	try {
+		const now = new Date();
+		fs.utimesSync(getMmdbPath("ipv4", config), now, now);
+		await geoipDeps.downloadMmdb(geoipDb);
+	} catch (error) {
+		warn(
+			loadWarnings()
+				.geoip_refresh_failed.replace("{name}", config.name)
+				.replace("{error}", (error as Error).message),
+			"RuntimeWarning",
+		);
+	}
+}
+
+/**
  * Gets the geolocation for an IP address.
  */
 export async function getGeolocation(
@@ -413,8 +434,10 @@ export async function getGeolocation(
 	warnIfDeprecated(config);
 	const mmdbPath = getMmdbPath(ipVersion, config);
 
-	if (!fs.existsSync(mmdbPath) || (await needsUpdate(config))) {
+	if (!fs.existsSync(mmdbPath)) {
 		await geoipDeps.downloadMmdb(geoipDb);
+	} else if (await needsUpdate(config)) {
+		await refreshMmdb(config, geoipDb);
 	}
 	const paths = config.paths;
 

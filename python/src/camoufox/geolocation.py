@@ -297,6 +297,23 @@ def needs_update(config: Optional[Dict] = None) -> bool:
     return build_days is None or build_days > UPDATE_DAYS
 
 
+def _refresh_mmdb(config: Dict, geoip_db: Optional[str]) -> None:
+    """
+    Refresh a stale database, keeping the one in place, with a warning, when
+    that fails. The attempt counts as the day's check before it starts, so an
+    unreachable source is tried again a day later rather than on every launch,
+    and a cache this user cannot write is never downloaded into.
+    """
+    try:
+        os.utime(get_mmdb_path('ipv4', config))
+        download_mmdb(geoip_db, activate=not geoip_db)
+    except Exception as e:
+        _warn_from_caller(
+            WARNINGS_DATA['geoip_refresh_failed'].format(name=config['name'], error=e),
+            RuntimeWarning,
+        )
+
+
 def get_geolocation(ip: str, geoip_db: Optional[str] = None) -> Geolocation:
     """
     Gets the geolocation for an IP address
@@ -311,8 +328,10 @@ def get_geolocation(ip: str, geoip_db: Optional[str] = None) -> Geolocation:
     warn_if_deprecated(config)
     mmdb_path = get_mmdb_path(ip_version, config)
 
-    if not mmdb_path.exists() or needs_update(config):
+    if not mmdb_path.exists():
         download_mmdb(geoip_db, activate=not geoip_db)
+    elif needs_update(config):
+        _refresh_mmdb(config, geoip_db)
     paths = config['paths']
 
     with maxminddb.open_database(str(mmdb_path)) as reader:
