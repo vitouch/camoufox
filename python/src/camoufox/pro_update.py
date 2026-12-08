@@ -41,6 +41,7 @@ from .exceptions import ProUnavailable, UnsupportedArchitecture, UpdateRefused
 from .multiversion import InstalledVersion, list_installed, set_active
 from .pkgman import (
     ARCH_MAP,
+    DOWNLOAD_TIMEOUT_S,
     OS_MAP,
     AvailableVersion,
     CamoufoxFetcher,
@@ -74,7 +75,6 @@ LIBRARIES = ("libxul.so", "XUL", "xul.dll")
 # The release that launches and the one before it stay installed.
 KEPT = 2
 ABANDONED_S = 24 * 3600
-DOWNLOAD_TIMEOUT_S = 600
 
 
 def release_key(version: str) -> Optional[Tuple[str, Tuple[int, ...], int]]:
